@@ -1,5 +1,4 @@
-# PLACE: canvas_app/demo_cursor.py
-"""Live demo: webcam + hand tracking + head orientation + speech."""
+"""Live demo: webcam + perception + digital canvas."""
 
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from canvas_app.canvas.engine import CanvasEngine
 from canvas_app.common.camera import Camera
 from canvas_app.common.config import TRACKING, apply_runtime_settings
 from canvas_app.common.packet import FramePacket
@@ -41,53 +41,11 @@ def draw_hand(view: np.ndarray, points: np.ndarray) -> None:
         cv2.circle(view, p, 3, (0, 200, 255), -1)
 
 
-def make_canvas(packet: FramePacket) -> np.ndarray:
-    canvas = np.full((PANEL_H, PANEL_W, 3), 40, dtype=np.uint8)
-
-    cv2.rectangle(
-        canvas,
-        (0, 0),
-        (PANEL_W - 1, PANEL_H - 1),
-        (90, 90, 90),
-        2,
-    )
-
-    hand = packet.hand
-
-    if hand is not None:
-        cx = int(hand.cursor[0] * PANEL_W)
-        cy = int(hand.cursor[1] * PANEL_H)
-
-        dx, dy = hand.ray.direction
-
-        cv2.line(
-            canvas,
-            (cx, cy),
-            (int(cx + dx * 90), int(cy + dy * 90)),
-            (0, 255, 255),
-            2,
-        )
-
-        cv2.circle(canvas, (cx, cy), 10, (0, 255, 0), -1)
-
-    return canvas
-
-
-def put_text(
-    img: np.ndarray,
-    text: str,
-    y: int,
-    color=(255, 255, 255),
-) -> None:
+def put_text(img, text, y, color=(255, 255, 255)):
     cv2.putText(
-        img,
-        text,
-        (10, y),
+        img, text, (10, y),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.6,
-        color,
-        2,
-        cv2.LINE_AA,
+        0.6, color, 2, cv2.LINE_AA,
     )
 
 
@@ -97,6 +55,7 @@ def main() -> None:
     tracker = HandTracker()
     face_tracker = FaceTracker()
     speech = SpeechListener(device=0)
+    canvas_engine = CanvasEngine(PANEL_W, PANEL_H)
 
     tag = "0-untagged"
     latest_speech = "Waiting for speech..."
@@ -105,19 +64,10 @@ def main() -> None:
     fps = 0.0
 
     acc = {
-        k: []
-        for k in (
-            "read",
-            "prep",
-            "mp",
-            "post",
-            "face_prep",
-            "face_mp",
-            "face_pose",
-            "render",
-            "display",
-            "loop",
-            "age",
+        k: [] for k in (
+            "read", "prep", "mp", "post",
+            "face_prep", "face_mp", "face_pose",
+            "render", "display", "loop", "age",
         )
     }
 
@@ -139,20 +89,13 @@ def main() -> None:
             threaded=TRACKING.threaded_camera,
         ) as cam:
 
-            print(
-                f"Camera size: {cam.size} | "
-                f"max_hands={tracker.max_hands} | "
-                f"complexity={tracker.model_complexity} | "
-                f"process_scale={TRACKING.process_scale} | "
-                f"threaded_camera={TRACKING.threaded_camera}."
-            )
+            print(f"Camera size: {cam.size}")
             print("Keys: 1-4 tag, s smooth, q quit.")
 
             prev_loop_end = time.perf_counter()
 
             while True:
                 t_start = time.perf_counter()
-
                 item = cam.read()
                 t_read = time.perf_counter()
 
@@ -163,15 +106,9 @@ def main() -> None:
 
                 if prev_index >= 0 and index > prev_index + 1:
                     skipped_frames += index - prev_index - 1
-
                 prev_index = index
 
-                packet = FramePacket(
-                    timestamp=timestamp,
-                    frame_index=index,
-                )
-
-                # Collect speech events without blocking camera tracking.
+                packet = FramePacket(timestamp=timestamp, frame_index=index)
                 packet.words = speech.drain_events()
 
                 if packet.words:
@@ -180,38 +117,30 @@ def main() -> None:
                     )
                     print(f"Speech recognized: {latest_speech}")
 
-                # Hand tracking
                 packet.hand = tracker.process(frame, timestamp)
-
-                # Head orientation tracking
                 packet.head_yaw, packet.head_pitch = face_tracker.process(
-                    frame,
-                    timestamp,
+                    frame, timestamp
                 )
 
                 t_track = time.perf_counter()
 
                 view = cv2.resize(frame, (PANEL_W, PANEL_H))
-
                 x0, y0, x1, y1 = tracker.cursor.region
 
                 cv2.rectangle(
                     view,
                     (int(x0 * PANEL_W), int(y0 * PANEL_H)),
                     (int(x1 * PANEL_W), int(y1 * PANEL_H)),
-                    (255, 120, 0),
-                    2,
+                    (255, 120, 0), 2,
                 )
 
                 if packet.hand is not None:
                     draw_hand(view, packet.hand.landmarks)
-
                     put_text(
                         view,
                         f"{packet.hand.handedness} hand "
                         f"score {packet.hand.score:.2f}",
-                        25,
-                        (0, 255, 0),
+                        25, (0, 255, 0),
                     )
                 else:
                     msg = (
@@ -221,56 +150,55 @@ def main() -> None:
                     )
                     put_text(view, msg, 25, (0, 0, 255))
 
-                # Head orientation
                 if packet.head_yaw is not None:
                     put_text(
-                        view,
-                        f"Head yaw: {packet.head_yaw:+.1f} deg",
-                        55,
-                        (0, 255, 255),
+                        view, f"Head yaw: {packet.head_yaw:+.1f} deg",
+                        55, (0, 255, 255),
                     )
                     put_text(
-                        view,
-                        f"Head pitch: {packet.head_pitch:+.1f} deg",
-                        85,
-                        (0, 255, 255),
+                        view, f"Head pitch: {packet.head_pitch:+.1f} deg",
+                        85, (0, 255, 255),
                     )
                 else:
-                    put_text(
-                        view,
-                        "Face not detected",
-                        55,
-                        (0, 0, 255),
+                    put_text(view, "Face not detected", 55, (0, 0, 255))
+
+                put_text(view, f"Speech: {latest_speech[:55]}", 115,
+                         (255, 255, 0))
+                put_text(view, f"TAG: {tag}", PANEL_H - 15,
+                         (0, 255, 255))
+
+                # Actual digital canvas
+                canvas = canvas_engine.render()
+
+                if packet.hand is not None:
+                    cx = int(packet.hand.cursor[0] * PANEL_W)
+                    cy = int(packet.hand.cursor[1] * PANEL_H)
+
+                    dx, dy = packet.hand.ray.direction
+                    cv2.line(
+                        canvas,
+                        (cx, cy),
+                        (int(cx + dx * 70), int(cy + dy * 70)),
+                        (0, 255, 255), 2,
                     )
-
-                # Latest recognized speech
-                put_text(
-                    view,
-                    f"Speech: {latest_speech[:55]}",
-                    115,
-                    (255, 255, 0),
-                )
-
-                put_text(
-                    view,
-                    f"TAG: {tag}",
-                    PANEL_H - 15,
-                    (0, 255, 255),
-                )
-
-                canvas = make_canvas(packet)
+                    cv2.circle(canvas, (cx, cy), 9, (0, 255, 0), -1)
 
                 put_text(
                     canvas,
-                    f"{fps:.1f} FPS | Smoothing: "
-                    f"{'ON' if tracker.cursor.smooth else 'OFF'}",
+                    f"{fps:.1f} FPS | Objects: {len(canvas_engine.objects)}",
                     25,
+                )
+                put_text(
+                    canvas,
+                    "Canvas preview - gesture actions not connected",
+                    PANEL_H - 15,
+                    (180, 180, 180),
                 )
 
                 t_render = time.perf_counter()
 
                 cv2.imshow(
-                    "Step 4 - Hand + Face + Speech (q = quit)",
+                    "Phase 2 - Live Perception + Digital Canvas",
                     np.hstack([view, canvas]),
                 )
 
@@ -279,19 +207,15 @@ def main() -> None:
 
                 loop_times.append(t_end - prev_loop_end)
                 prev_loop_end = t_end
-
                 fps = len(loop_times) / max(sum(loop_times), 1e-6)
 
-                # Performance measurements
                 acc["read"].append((t_read - t_start) * 1000)
                 acc["prep"].append(tracker.timings["prep"])
                 acc["mp"].append(tracker.timings["mediapipe"])
                 acc["post"].append(tracker.timings["post"])
-
                 acc["face_prep"].append(face_tracker.timings["prep"])
                 acc["face_mp"].append(face_tracker.timings["mediapipe"])
                 acc["face_pose"].append(face_tracker.timings["pose"])
-
                 acc["render"].append((t_render - t_track) * 1000)
                 acc["display"].append((t_end - t_render) * 1000)
                 acc["loop"].append((t_end - t_start) * 1000)
@@ -303,19 +227,12 @@ def main() -> None:
 
                 if len(acc["loop"]) >= WINDOW:
                     n = len(acc["loop"])
-
-                    avg = {
-                        k: sum(v) / n
-                        for k, v in acc.items()
-                    }
+                    avg = {k: sum(v) / n for k, v in acc.items()}
 
                     print(
                         f"[{tag}] FPS {fps:5.1f} | "
-                        f"read {avg['read']:5.1f} | "
                         f"hand MP {avg['mp']:5.2f} | "
                         f"face MP {avg['face_mp']:5.2f} | "
-                        f"face prep {avg['face_prep']:4.2f} | "
-                        f"face pose {avg['face_pose']:4.2f} | "
                         f"render {avg['render']:4.2f} | "
                         f"display {avg['display']:5.1f} | "
                         f"age {avg['age']:5.1f} ms | "
@@ -323,15 +240,13 @@ def main() -> None:
                         f"hands {hand_frames}/{n} | "
                         f"faces {face_frames}/{n} | "
                         f"rejected {rejected_frames}/{n} | "
-                        f"speech queue overflow {speech.overflow_count}"
+                        f"speech overflow {speech.overflow_count}"
                     )
 
                     for values in acc.values():
                         values.clear()
 
-                    hand_frames = 0
-                    face_frames = 0
-                    rejected_frames = 0
+                    hand_frames = face_frames = rejected_frames = 0
                     skipped_frames = 0
 
                 if key == ord("q"):
@@ -343,15 +258,10 @@ def main() -> None:
 
                 if key in TAGS:
                     tag = TAGS[key]
-
                     for values in acc.values():
                         values.clear()
-
-                    hand_frames = 0
-                    face_frames = 0
-                    rejected_frames = 0
+                    hand_frames = face_frames = rejected_frames = 0
                     skipped_frames = 0
-
                     print(f"--- tag set: {tag} ---")
 
     finally:
