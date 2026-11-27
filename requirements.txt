@@ -1,0 +1,16 @@
+# Works on Windows 10/11 and macOS (Intel + Apple Silicon). Python 3.10-3.12 (3.11 recommended).
+# numpy is pinned below 2 because mediapipe 0.10.14 is built against numpy 1.x.
+numpy==1.26.4
+opencv-contrib-python==4.10.0.84
+mediapipe==0.10.14
+
+# Learning (CPU is enough for the 1D-CNN and small MLPs)
+torch>=2.2,<3
+scikit-learn>=1.4
+pandas>=2.0
+matplotlib>=3.8
+
+# Offline speech: vosk for recognition, sounddevice for the microphone.
+# (Avoid PyAudio: it is hard to install on both systems. sounddevice ships PortAudio.)
+vosk==0.3.44
+sounddevice>=0.4.6
