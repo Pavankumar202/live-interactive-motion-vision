@@ -75,6 +75,26 @@ def is_index_extended(landmarks: np.ndarray) -> bool:
     return float(index_length) > float(proximal_length) * 1.25
 
 
+def clamp_drag_coordinates(x: float, y: float) -> tuple[float, float]:
+    """Clamp normalized canvas coordinates to [0.0, 1.0]."""
+    return (
+        min(1.0, max(0.0, float(x))),
+        min(1.0, max(0.0, float(y))),
+    )
+
+
+def select_canvas_object(canvas_engine: CanvasEngine, x: float, y: float):
+    """Select at a point and return the engine's selected id.
+
+    Coordinates are clamped to [0.0, 1.0]. A miss clears
+    ``canvas_engine.selected_id``. Callers must store this return value
+    so their local ``selected_id`` stays identical to it.
+    """
+    x, y = clamp_drag_coordinates(x, y)
+    canvas_engine.select_at(x, y)
+    return canvas_engine.selected_id
+
+
 def put_text(img, text, y, color=(255, 255, 255)):
     cv2.putText(
         img,
@@ -152,15 +172,17 @@ def main() -> None:
             )
 
         elif event == cv2.EVENT_RBUTTONDOWN and on_canvas:
-            nx = (x - PANEL_W) / PANEL_W
-            ny = y / PANEL_H
+            nx, ny = clamp_drag_coordinates(
+                (x - PANEL_W) / PANEL_W,
+                y / PANEL_H,
+            )
 
             hand_pinching = False
             pinch_release_frames = 0
             tracking_loss_frames = 0
             canvas_engine.end_drag()
 
-            selected_id = canvas_engine.select_at(nx, ny)
+            selected_id = select_canvas_object(canvas_engine, nx, ny)
             dragging = selected_id is not None
 
             if dragging:
@@ -169,8 +191,10 @@ def main() -> None:
 
         elif event == cv2.EVENT_MOUSEMOVE and dragging:
             if selected_id is not None and on_canvas:
-                nx = (x - PANEL_W) / PANEL_W
-                ny = y / PANEL_H
+                nx, ny = clamp_drag_coordinates(
+                    (x - PANEL_W) / PANEL_W,
+                    y / PANEL_H,
+                )
                 canvas_engine.move(selected_id, nx, ny)
 
         elif event == cv2.EVENT_RBUTTONUP:
@@ -301,10 +325,14 @@ def main() -> None:
                                 print("Hand drag released")
 
                             elif selected_id is not None:
-                                moved = canvas_engine.move(
-                                    selected_id,
+                                drag_x, drag_y = clamp_drag_coordinates(
                                     cursor_x + pinch_offset_x,
                                     cursor_y + pinch_offset_y,
+                                )
+                                moved = canvas_engine.move(
+                                    selected_id,
+                                    drag_x,
+                                    drag_y,
                                 )
 
                                 obj = next(
@@ -352,9 +380,14 @@ def main() -> None:
                                 pinch_start_frames = 0
                                 pinch_release_frames = 0
 
-                                selected_id = canvas_engine.select_at(
+                                select_x, select_y = clamp_drag_coordinates(
                                     cursor_x,
                                     cursor_y,
+                                )
+                                selected_id = select_canvas_object(
+                                    canvas_engine,
+                                    select_x,
+                                    select_y,
                                 )
 
                                 if selected_id is not None:
@@ -393,10 +426,14 @@ def main() -> None:
                         cursor_x, cursor_y = packet.hand.cursor
 
                         if detected_gesture == "peace":
-                            selected_id = canvas_engine.create(
-                                shape,
+                            create_x, create_y = clamp_drag_coordinates(
                                 cursor_x,
                                 cursor_y,
+                            )
+                            selected_id = canvas_engine.create(
+                                shape,
+                                create_x,
+                                create_y,
                                 color=canvas_engine.COLORS[
                                     color_names[color_index]
                                 ],
@@ -407,13 +444,17 @@ def main() -> None:
                             )
 
                         elif detected_gesture == "loop":
-                            target_id = canvas_engine.select_at(
+                            select_x, select_y = clamp_drag_coordinates(
                                 cursor_x,
                                 cursor_y,
                             )
+                            selected_id = select_canvas_object(
+                                canvas_engine,
+                                select_x,
+                                select_y,
+                            )
 
-                            if target_id is not None:
-                                selected_id = target_id
+                            if selected_id is not None:
                                 color_index = (
                                     color_index + 1
                                 ) % len(color_names)
